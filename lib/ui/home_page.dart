@@ -49,11 +49,17 @@ class _HomePageState extends State<HomePage> {
   @override
   Widget build(BuildContext context) {
     final s = Services.of(context);
+    // Every enabled DropTarget receives a drop, including this one while
+    // another page (Import Profile) or a dialog is on top of it. Only take
+    // drops while Profiles is the page in front.
+    final inFront = ModalRoute.of(context)?.isCurrent ?? true;
     return DropTarget(
+      enable: inFront,
       onDragEntered: (_) => setState(() => _dragging = true),
       onDragExited: (_) => setState(() => _dragging = false),
       onDragDone: (d) {
         setState(() => _dragging = false);
+        if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
         importPaths(context, [for (final f in d.files) f.path]);
       },
       child: Scaffold(

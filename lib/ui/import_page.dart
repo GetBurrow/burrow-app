@@ -41,6 +41,7 @@ class _ImportPageState extends State<ImportPage> {
           const SizedBox(height: 16),
           Expanded(
             child: DropTarget(
+              enable: ModalRoute.of(context)?.isCurrent ?? true,
               onDragEntered: (_) => setState(() => _hover = true),
               onDragExited: (_) => setState(() => _hover = false),
               onDragDone: (d) {
