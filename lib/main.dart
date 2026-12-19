@@ -15,6 +15,8 @@ import 'settings.dart';
 import 'ui/dialogs.dart';
 import 'ui/home_page.dart';
 import 'ui/theme.dart';
+import 'update/updater.dart';
+import 'version.dart';
 
 /// `--dart-define=BURROW_FAKE_ENGINE=true` runs the UI without a tunnel.
 const _fakeEngine = bool.fromEnvironment('BURROW_FAKE_ENGINE');
@@ -52,6 +54,13 @@ Future<void> main(List<String> args) async {
   });
   unawaited(inbox.start());
 
+  final updater = Updater(
+    current: AppVersion.tryParse(appVersion, appBuild),
+    downloadDir: Directory(p.join(local.path, 'updates')),
+    // Disconnect cleanly first; the installer stops OpenVPN anyway.
+    beforeInstall: connection.disconnect,
+  )..start();
+
   await initWindow(settings);
 
   final navigatorKey = GlobalKey<NavigatorState>();
@@ -63,6 +72,7 @@ Future<void> main(List<String> args) async {
       store: store,
       settings: settings,
       connection: connection,
+      updater: updater,
       child: DesktopShell(
         child: BurrowApp(
           navigatorKey: navigatorKey,

@@ -74,6 +74,24 @@ or a `vX.Y.Z` tag also builds the installer, with pinned and checksummed
 downloads of the components it bundles. The installer is unsigned unless you
 add the Azure Trusted Signing secrets.
 
+## Releasing and updates
+
+1. Bump `version:` in `pubspec.yaml`. Raise the build number (`1.0.2+3`) for
+   every release, because the updater compares version and build.
+2. Commit, then tag `v<version>` without the build number and push the tag:
+   `git tag v1.0.2 && git push origin v1.0.2`. CI refuses a tag that
+   doesn't match `pubspec.yaml`.
+3. CI builds the installer and publishes it as the latest GitHub Release,
+   together with its `.sha256` file.
+
+Installed copies check the latest release at start-up and every 6 hours.
+When there's a newer build, Burrow shows a banner on Profiles, and Settings
+has *Check for updates*. **Install** downloads the installer and checks it
+against the `.sha256`. Windows then asks for permission (UAC), and the
+installer upgrades Burrow in place and starts it again. The VPN disconnects
+while it installs. Profiles and saved passwords are kept. Development
+builds (no `BURROW_VERSION`) never update.
+
 ## Not supported (yet)
 
 - Web or SAML sign-in (`WEB_AUTH`), and HTTP proxy authentication.

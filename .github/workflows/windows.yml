@@ -1,7 +1,9 @@
 # Tests on every push / PR; the Windows installer on manual runs and tags.
 #
 # - Run it by hand (Actions > Windows > Run workflow) for a test installer,
-#   or push a tag vX.Y.Z (matching pubspec.yaml) for a draft GitHub Release.
+#   or push a tag vX.Y.Z (matching pubspec.yaml) to publish a GitHub Release.
+#   Installed copies of Burrow check the latest release and offer to update,
+#   so bump the build number (+N) for every release.
 # - The installer is unsigned unless the Azure Trusted Signing secrets are
 #   set (AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET,
 #   TRUSTED_SIGNING_ENDPOINT, TRUSTED_SIGNING_ACCOUNT, TRUSTED_SIGNING_PROFILE).
@@ -111,7 +113,7 @@ jobs:
       - name: Build the app
         shell: bash
         run: |
-          flutter build windows --release --dart-define=BURROW_VERSION=$VERSION
+          flutter build windows --release --dart-define=BURROW_VERSION=$VERSION --dart-define=BURROW_BUILD=$BUILD
           rm -f build/windows/x64/runner/Release/dartjni.dll
 
       - name: Bundle the Visual C++ runtime
@@ -223,9 +225,11 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Draft release
+      # Published (not draft) so installed copies see it as the latest
+      # release and offer the update.
+      - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF#refs/tags/}" dist/* --draft --title "Burrow $VERSION" --generate-notes --repo "$GITHUB_REPOSITORY"
+        run: gh release create "${GITHUB_REF#refs/tags/}" dist/* --latest --title "Burrow $VERSION" --generate-notes --repo "$GITHUB_REPOSITORY"

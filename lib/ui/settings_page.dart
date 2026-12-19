@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../services.dart';
+import '../update/updater.dart';
 import '../version.dart';
 import 'theme.dart';
+import 'update_banner.dart';
 import 'widgets.dart';
 
 class SettingsPage extends StatelessWidget {
@@ -114,16 +116,83 @@ class SettingsPage extends StatelessWidget {
             Container(
               color: Colors.white,
               padding: const EdgeInsets.all(16),
-              child: const Text(
-                'Burrow $appVersion · Bowyer Digital\n'
+              child: Text(
+                'Burrow ${appBuild > 0 ? '$appVersion (build $appBuild)' : appVersion} · Bowyer Digital\n'
                 'OpenVPN 2.6 (ovpn-dco / TAP-Windows6) and WireGuard (wireguard-nt).\n'
                 'Profiles and saved passwords are encrypted for your Windows account (DPAPI).',
-                style: TextStyle(fontSize: 13, height: 1.5),
+                style: const TextStyle(fontSize: 13, height: 1.5),
               ),
             ),
+            const Divider(),
+            const _UpdateRow(),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// "Check for updates" with the current status.
+class _UpdateRow extends StatelessWidget {
+  const _UpdateRow();
+
+  @override
+  Widget build(BuildContext context) {
+    final u = Services.of(context).updater;
+    return ListenableBuilder(
+      listenable: u,
+      builder: (context, _) {
+        final (text, color) = !u.enabled
+            ? ('Updates are off in development builds.', BurrowColors.muted)
+            : switch (u.state) {
+                UpdateState.checking => ('Checking…', BurrowColors.muted),
+                UpdateState.upToDate => (
+                  'Burrow is up to date.',
+                  BurrowColors.muted,
+                ),
+                UpdateState.available => (
+                  'Burrow ${u.release!.version.label()} is available.',
+                  BurrowColors.mossDark,
+                ),
+                UpdateState.downloading => ('Downloading…', BurrowColors.muted),
+                UpdateState.installing => ('Installing…', BurrowColors.muted),
+                UpdateState.failed => (
+                  u.error ?? 'Update failed.',
+                  BurrowColors.danger,
+                ),
+                UpdateState.idle => (
+                  'Checks for updates at start-up and every 6 hours.',
+                  BurrowColors.muted,
+                ),
+              };
+        return Container(
+          color: Colors.white,
+          padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(text, style: TextStyle(fontSize: 13, color: color)),
+              ),
+              if (u.state == UpdateState.available)
+                FilledButton(
+                  onPressed: () => confirmAndInstall(context),
+                  child: const Text('Install'),
+                )
+              else
+                TextButton(
+                  onPressed:
+                      u.enabled &&
+                          u.state != UpdateState.checking &&
+                          u.state != UpdateState.downloading &&
+                          u.state != UpdateState.installing
+                      ? () => u.check(userAsked: true)
+                      : null,
+                  child: const Text('Check for updates'),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

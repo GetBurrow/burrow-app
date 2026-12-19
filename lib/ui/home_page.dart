@@ -13,6 +13,7 @@ import 'log_page.dart';
 import 'profile_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
+import 'update_banner.dart';
 import 'widgets.dart';
 
 class HomePage extends StatefulWidget {
@@ -74,39 +75,46 @@ class _HomePageState extends State<HomePage> {
           onPressed: () => _open(const ImportPage()),
           child: const Icon(Icons.add, size: 28),
         ),
-        body: Stack(
+        body: Column(
           children: [
-            ListenableBuilder(
-              listenable: Listenable.merge([s.store, s.connection]),
-              builder: (context, _) {
-                final profiles = s.store.profiles;
-                final c = s.connection;
-                if (profiles.isEmpty) {
-                  return _Empty(
-                    loadError: s.store.loadError,
-                    onImport: () => _open(const ImportPage()),
-                  );
-                }
-                return ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                  children: [
-                    for (final p in profiles) ...[
-                      _ProfileCard(
-                        profile: p,
-                        onEdit: () => _open(ProfilePage(profileId: p.id)),
-                      ),
-                      if (c.isActive(p) ||
-                          (c.activeId == p.id &&
-                              c.state == VpnState.error &&
-                              c.error != null))
-                        _ConnectionPanel(profile: p),
-                      const SizedBox(height: 10),
-                    ],
-                  ],
-                );
-              },
+            const UpdateBanner(),
+            Expanded(
+              child: Stack(
+                children: [
+                  ListenableBuilder(
+                    listenable: Listenable.merge([s.store, s.connection]),
+                    builder: (context, _) {
+                      final profiles = s.store.profiles;
+                      final c = s.connection;
+                      if (profiles.isEmpty) {
+                        return _Empty(
+                          loadError: s.store.loadError,
+                          onImport: () => _open(const ImportPage()),
+                        );
+                      }
+                      return ListView(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+                        children: [
+                          for (final p in profiles) ...[
+                            _ProfileCard(
+                              profile: p,
+                              onEdit: () => _open(ProfilePage(profileId: p.id)),
+                            ),
+                            if (c.isActive(p) ||
+                                (c.activeId == p.id &&
+                                    c.state == VpnState.error &&
+                                    c.error != null))
+                              _ConnectionPanel(profile: p),
+                            const SizedBox(height: 10),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                  if (_dragging) const _DropOverlay(),
+                ],
+              ),
             ),
-            if (_dragging) const _DropOverlay(),
           ],
         ),
       ),

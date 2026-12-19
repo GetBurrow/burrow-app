@@ -1,4 +1,4 @@
-module github.com/Bowyer-Digital/burrow-app/helper
+module github.com/GetBurrow/burrow-app/helper
 
 go 1.25.0
 

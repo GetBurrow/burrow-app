@@ -17,7 +17,7 @@ import (
 	"golang.zx2c4.com/wireguard/windows/conf/dpapi"
 	"golang.zx2c4.com/wireguard/windows/driver"
 	"golang.zx2c4.com/wireguard/windows/services"
-	"github.com/Bowyer-Digital/burrow-app/helper/dnsblock"
+	"github.com/GetBurrow/burrow-app/helper/dnsblock"
 )
 
 const (
