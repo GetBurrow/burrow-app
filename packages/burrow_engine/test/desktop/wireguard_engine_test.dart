@@ -114,7 +114,13 @@ void main() {
   });
 
   tearDown(() async {
-    if (tmp.existsSync()) await tmp.delete(recursive: true);
+    // The engine may still be removing its own files under tmp (e.g. after a
+    // timeout), so a file vanishing mid-delete is not a failure.
+    try {
+      if (tmp.existsSync()) await tmp.delete(recursive: true);
+    } on FileSystemException {
+      // already gone
+    }
   });
 
   group('WireGuardDesktopEngine', () {
