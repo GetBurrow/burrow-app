@@ -32,11 +32,9 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    _incoming = widget.incomingPaths.listen(
-      (path) {
-        if (mounted) importPaths(context, [path]);
-      },
-    );
+    _incoming = widget.incomingPaths.listen((path) {
+      if (mounted) importPaths(context, [path]);
+    });
   }
 
   @override

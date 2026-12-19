@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../profiles/profile.dart';
+import '../profiles/profile_store.dart';
 import '../services.dart';
 import 'dialogs.dart';
 import 'theme.dart';
@@ -18,6 +19,9 @@ class ProfilePage extends StatefulWidget {
 class _ProfilePageState extends State<ProfilePage> {
   late final TextEditingController _name;
   late final TextEditingController _user;
+  final _password = TextEditingController();
+  final _keyPassword = TextEditingController();
+  bool _showPassword = false;
 
   @override
   void initState() {
@@ -31,6 +35,8 @@ class _ProfilePageState extends State<ProfilePage> {
   void dispose() {
     _name.dispose();
     _user.dispose();
+    _password.dispose();
+    _keyPassword.dispose();
     super.dispose();
   }
 
@@ -45,6 +51,20 @@ class _ProfilePageState extends State<ProfilePage> {
         clearUsername: user.isEmpty,
       ),
     );
+    // A typed password or passphrase replaces the saved one; an empty
+    // field keeps whatever is saved.
+    final saved = s.store.secretsFor(p.id);
+    final password = _password.text;
+    final keyPassword = _keyPassword.text;
+    if (password.isNotEmpty || keyPassword.isNotEmpty) {
+      await s.store.saveSecrets(
+        p.id,
+        SavedSecrets(
+          password: password.isNotEmpty ? password : saved.password,
+          keyPassword: keyPassword.isNotEmpty ? keyPassword : saved.keyPassword,
+        ),
+      );
+    }
     if (mounted) Navigator.pop(context);
   }
 
@@ -105,43 +125,36 @@ class _ProfilePageState extends State<ProfilePage> {
                 const Caption('Username'),
                 const SizedBox(height: 6),
                 TextField(controller: _user),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        secrets.password == null ? 'Password is not saved.' : 'Password is saved (encrypted for your Windows account).',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: BurrowColors.muted,
-                        ),
-                      ),
-                    ),
-                    if (!secrets.isEmpty)
-                      TextButton(
-                        onPressed: () => s.store.forgetSecrets(p.id),
-                        child: const Text('Forget'),
-                      ),
-                  ],
+                const SizedBox(height: 16),
+                _SecretField(
+                  label: 'Password',
+                  controller: _password,
+                  saved: secrets.password != null,
+                  obscure: !_showPassword,
+                  onToggleObscure: () =>
+                      setState(() => _showPassword = !_showPassword),
+                  onForget: () => s.store.saveSecrets(
+                    p.id,
+                    SavedSecrets(keyPassword: secrets.keyPassword),
+                  ),
+                  note: p.staticChallenge != null
+                      ? 'You will still be asked for a one-time code each time you connect.'
+                      : null,
                 ),
-              ] else if (!secrets.isEmpty) ...[
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Text(
-                        'Key passphrase is saved.',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: BurrowColors.muted,
-                        ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => s.store.forgetSecrets(p.id),
-                      child: const Text('Forget'),
-                    ),
-                  ],
+              ],
+              if (p.keyEncrypted) ...[
+                const SizedBox(height: 16),
+                _SecretField(
+                  label: 'Private key passphrase',
+                  controller: _keyPassword,
+                  saved: secrets.keyPassword != null,
+                  obscure: !_showPassword,
+                  onToggleObscure: () =>
+                      setState(() => _showPassword = !_showPassword),
+                  onForget: () => s.store.saveSecrets(
+                    p.id,
+                    SavedSecrets(password: secrets.password),
+                  ),
                 ),
               ],
               const SizedBox(height: 20),
@@ -211,4 +224,67 @@ class _ProfilePageState extends State<ProfilePage> {
       },
     );
   }
+}
+
+/// Password-style field. Leaving it empty keeps the saved value; typing
+/// replaces it when the profile is saved.
+class _SecretField extends StatelessWidget {
+  const _SecretField({
+    required this.label,
+    required this.controller,
+    required this.saved,
+    required this.obscure,
+    required this.onToggleObscure,
+    required this.onForget,
+    this.note,
+  });
+  final String label;
+  final TextEditingController controller;
+  final bool saved;
+  final bool obscure;
+  final VoidCallback onToggleObscure;
+  final VoidCallback onForget;
+  final String? note;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Caption(label),
+      const SizedBox(height: 6),
+      TextField(
+        controller: controller,
+        obscureText: obscure,
+        decoration: InputDecoration(
+          hintText: saved ? '•••••••• (saved, type to replace)' : 'Not saved',
+          suffixIcon: IconButton(
+            tooltip: obscure ? 'Show' : 'Hide',
+            icon: Icon(
+              obscure
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              size: 18,
+            ),
+            onPressed: onToggleObscure,
+          ),
+        ),
+      ),
+      const SizedBox(height: 4),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              note ??
+                  (saved
+                      ? 'Encrypted for your Windows account.'
+                      : 'Type it here to connect without being asked.'),
+              style: const TextStyle(fontSize: 12.5, color: BurrowColors.muted),
+            ),
+          ),
+          if (saved)
+            TextButton(onPressed: onForget, child: const Text('Forget')),
+        ],
+      ),
+    ],
+  );
 }
