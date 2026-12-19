@@ -1,0 +1,4 @@
+# Staged third-party binaries (see stage-openvpn.ps1) and installer output.
+/openvpn/
+/Output/
+/wireguard/

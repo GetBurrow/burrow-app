@@ -1,0 +1,20 @@
+name: burrow_engine
+description: "OpenVPN and WireGuard tunnel engine for Burrow on Windows."
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  meta: ^1.19.0
+  path: ^1.9.0
+  ffi: ^2.1.4
+  win32: ^5.14.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter:
+    sdk: flutter
+  flutter_lints: ^6.0.0

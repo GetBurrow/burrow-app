@@ -1,0 +1,231 @@
+# Tests on every push / PR; the Windows installer on manual runs and tags.
+#
+# - Run it by hand (Actions > Windows > Run workflow) for a test installer,
+#   or push a tag vX.Y.Z (matching pubspec.yaml) for a draft GitHub Release.
+# - The installer is unsigned unless the Azure Trusted Signing secrets are
+#   set (AZURE_TENANT_ID, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET,
+#   TRUSTED_SIGNING_ENDPOINT, TRUSTED_SIGNING_ACCOUNT, TRUSTED_SIGNING_PROFILE).
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 3.50.3
+  # OpenVPN community MSI (openvpn.exe, openvpnserv.exe, ovpn-dco). Bump both together.
+  OPENVPN_MSI: OpenVPN-2.6.22-I001-amd64.msi
+  OPENVPN_MSI_SHA256: 1e1bb9a712990d1b2b961de7e8df3384964e4fb6f6776a100840f0d9a82ed507
+  # TAP-Windows6 driver (Microsoft-signed) for profiles ovpn-dco can't run.
+  TAP_VERSION: 9.27.0
+  TAP_ZIP_SHA256: 36e2609b7ceefedcb978ce5c48caf9e0e5af83423717c4e2e3c1d7ebca8f62a5
+  # Official WireGuardNT SDK (wireguard.dll, signed by WireGuard LLC).
+  WIREGUARD_NT_ZIP: wireguard-nt-1.1.zip
+  WIREGUARD_NT_SHA256: dceb30a9bc4be48cce0f74160fc88a585a2c2627366e8f846fc6658f9038dace
+
+jobs:
+  test:
+    name: Analyze and test
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packaging/windows/helper/go.mod
+          cache-dependency-path: packaging/windows/helper/go.sum
+      - name: Engine package
+        shell: bash
+        working-directory: packages/burrow_engine
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: App
+        shell: bash
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: Helper (Go)
+        shell: bash
+        working-directory: packaging/windows/helper
+        run: |
+          go vet ./...
+          go test ./...
+
+  installer:
+    name: Installer
+    needs: test
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read version
+        shell: bash
+        run: |
+          v=$(grep -E '^version:' pubspec.yaml | sed -E 's/version: *//')
+          version=${v%%+*}; build=${v##*+}
+          if [[ "$GITHUB_REF" == refs/tags/v* && "${GITHUB_REF#refs/tags/v}" != "$version" ]]; then
+            echo "Tag ${GITHUB_REF#refs/tags/} does not match pubspec version $version"; exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD=$build" >> "$GITHUB_ENV"
+
+      - id: signing
+        name: Signing available?
+        shell: bash
+        env:
+          ENDPOINT: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
+        run: echo "sign=$([ -n "$ENDPOINT" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Build the app
+        shell: bash
+        run: |
+          flutter build windows --release --dart-define=BURROW_VERSION=$VERSION
+          rm -f build/windows/x64/runner/Release/dartjni.dll
+
+      - name: Bundle the Visual C++ runtime
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $crt = Get-ChildItem "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" -Directory |
+            Sort-Object { [version]$_.Parent.Parent.Name } -Descending | Select-Object -First 1
+          if (-not $crt) { throw "Visual C++ redistributable folder not found under $vs" }
+          Get-ChildItem $crt.FullName -Include msvcp140*.dll, vcruntime140*.dll -File -Recurse |
+            Copy-Item -Destination build\windows\x64\runner\Release\ -PassThru | ForEach-Object Name
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: packaging/windows/helper/go.mod
+          cache-dependency-path: packaging/windows/helper/go.sum
+
+      - name: Stage WireGuard
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP $env:WIREGUARD_NT_ZIP
+          Invoke-WebRequest -Uri "https://download.wireguard.com/wireguard-nt/$env:WIREGUARD_NT_ZIP" -OutFile $zip
+          packaging\windows\stage-wireguard.ps1 -WireGuardNtZip $zip -Sha256 $env:WIREGUARD_NT_SHA256
+
+      - id: unsigned
+        name: List our binaries to sign
+        if: steps.signing.outputs.sign == 'true'
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Recurse -Include *.exe, *.dll build\windows\x64\runner\Release, packaging\windows\wireguard |
+            Where-Object { (Get-AuthenticodeSignature $_.FullName).Status -eq 'NotSigned' } |
+            ForEach-Object { $_.FullName }
+          "files=$($files -join ',')" >> $env:GITHUB_OUTPUT
+
+      - name: Sign the app binaries
+        if: steps.signing.outputs.sign == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.TRUSTED_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.TRUSTED_SIGNING_PROFILE }}
+          files: ${{ steps.unsigned.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: Burrow
+          description-url: https://bowyer.digital
+
+      - name: Stage OpenVPN + TAP-Windows6
+        shell: pwsh
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP $env:OPENVPN_MSI
+          Invoke-WebRequest -Uri "https://swupdate.openvpn.net/community/releases/$env:OPENVPN_MSI" -OutFile $msi
+          $tap = Join-Path $env:RUNNER_TEMP 'tap-dist.win10.zip'
+          Invoke-WebRequest -Uri "https://github.com/OpenVPN/tap-windows6/releases/download/$env:TAP_VERSION/dist.win10.zip" -OutFile $tap
+          packaging\windows\stage-openvpn.ps1 -Msi $msi -Sha256 $env:OPENVPN_MSI_SHA256 -TapZip $tap -TapSha256 $env:TAP_ZIP_SHA256
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --version=6.4.3 -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed" }
+          }
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Build the installer
+        shell: pwsh
+        env:
+          SIGN: ${{ steps.signing.outputs.sign }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          TRUSTED_SIGNING_ENDPOINT: ${{ secrets.TRUSTED_SIGNING_ENDPOINT }}
+          TRUSTED_SIGNING_ACCOUNT: ${{ secrets.TRUSTED_SIGNING_ACCOUNT }}
+          TRUSTED_SIGNING_PROFILE: ${{ secrets.TRUSTED_SIGNING_PROFILE }}
+        run: |
+          $isccArgs = @("/DAppVersion=$env:VERSION", "/DAppBuild=$env:BUILD")
+          if ($env:SIGN -eq 'true') {
+            $sign = (Resolve-Path packaging\windows\sign.ps1).Path
+            $isccArgs += '/DSIGN'
+            $isccArgs += "/Sburrowsign=pwsh -NoProfile -File $sign `$f"
+          }
+          & $env:ISCC @isccArgs packaging\windows\burrow.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+
+      - name: Name and checksum
+        shell: pwsh
+        env:
+          SIGN: ${{ steps.signing.outputs.sign }}
+        run: |
+          $suffix = if ($env:SIGN -eq 'true') { '' } else { '-UNSIGNED' }
+          $name = "Burrow-Setup-$env:VERSION-$env:BUILD$suffix.exe"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "packaging\windows\Output\Burrow-Setup-$env:VERSION-$env:BUILD.exe" "dist\$name"
+          $hash = (Get-FileHash -Algorithm SHA256 "dist\$name").Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$PWD\dist\$name.sha256", "$hash  $name`n")
+          "| ``$name`` | ``$hash`` |" >> $env:GITHUB_STEP_SUMMARY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF#refs/tags/}" dist/* --draft --title "Burrow $VERSION" --generate-notes --repo "$GITHUB_REPOSITORY"
